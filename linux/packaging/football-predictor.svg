@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f5597"/>
+      <stop offset="1" stop-color="#1f3864"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- rising probability bars -->
+  <rect x="44" y="168" width="28" height="44" rx="5" fill="#8fb4ea"/>
+  <rect x="84" y="140" width="28" height="72" rx="5" fill="#a9c7f2"/>
+  <rect x="124" y="112" width="28" height="100" rx="5" fill="#c9dcf8"/>
+  <polyline points="50,150 98,118 138,96 196,52" fill="none" stroke="#4caf50" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="200,40 212,70 182,62" fill="#4caf50"/>
+  <!-- football -->
+  <g transform="translate(184,170)">
+    <circle r="40" fill="#ffffff" stroke="#0d1b33" stroke-width="5"/>
+    <polygon points="0,-14 13,-4 8,12 -8,12 -13,-4" fill="#0d1b33"/>
+    <path d="M0,-14 L0,-38 M13,-4 L35,-12 M8,12 L22,32 M-8,12 L-22,32 M-13,-4 L-35,-12" stroke="#0d1b33" stroke-width="4" fill="none"/>
+    <polygon points="0,-38 10,-31 -10,-31" fill="#0d1b33"/>
+    <polygon points="35,-12 37,2 29,-18" fill="#0d1b33"/>
+    <polygon points="-35,-12 -37,2 -29,-18" fill="#0d1b33"/>
+  </g>
+</svg>
