@@ -353,3 +353,94 @@ MatchRecord? parseUefaMatch(Map<String, dynamic> m, Competition expected) {
     status: status,
   );
 }
+
+// ---------------------------------------------------------------- ESPN (domestic fixture calendar)
+/// football-data.co.uk's fixtures file only lists the next few days. ESPN's public
+/// scoreboard gives the fixture calendar of each league for ANY date, so it is used as a
+/// second fixture source. STRICT: each competition maps to exactly one ESPN league slug,
+/// and the slug in the response must match it – no search by country or club.
+const Map<String, String> espnSlugByCompetition = {
+  'FD-E0': 'eng.1',
+  'FD-SP1': 'esp.1',
+  'FD-I1': 'ita.1',
+  'FD-D1': 'ger.1',
+  'FD-F1': 'fra.1',
+  'FD-P1': 'por.1',
+  'FD-N1': 'ned.1',
+  'FD-B1': 'bel.1',
+  'FD-SC0': 'sco.1',
+  'FD-G1': 'gre.1',
+};
+
+class EspnSource {
+  final Downloader dl;
+  final bool force;
+  EspnSource(this.dl, {this.force = false});
+
+  /// Fixtures of one competition on one UTC calendar date. Team names are ESPN's; the
+  /// engine maps them to the football-data names used by the model.
+  Future<List<MatchRecord>> fixtures(Competition comp, DateTime dayUtc, String season) async {
+    final slug = espnSlugByCompetition[comp.id];
+    if (slug == null) return [];
+    final ymd = '${dayUtc.year}${dayUtc.month.toString().padLeft(2, '0')}${dayUtc.day.toString().padLeft(2, '0')}';
+    final today = DateTime.now().toUtc();
+    final ageDays = DateTime.utc(dayUtc.year, dayUtc.month, dayUtc.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+    // past days rarely change; today/upcoming days are refreshed more often
+    final maxAge = force ? Duration.zero : (ageDays < -1 ? const Duration(days: 7) : const Duration(hours: 2));
+    final txt = await dl.get(Uri.parse('https://site.api.espn.com/apis/site/v2/sports/soccer/$slug/scoreboard?dates=$ymd'),
+        'espn_fixtures_${slug}_$ymd.json', maxAge);
+    final j = jsonDecode(txt) as Map<String, dynamic>;
+    final leagues = (j['leagues'] as List?) ?? const [];
+    if (leagues.isEmpty || (leagues.first as Map)['slug'] != slug) {
+      throw StateError('ESPN returned a different league for $slug – ignored');
+    }
+    final out = <MatchRecord>[];
+    for (final e in (j['events'] as List? ?? const [])) {
+      try {
+        final ev = e as Map<String, dynamic>;
+        final comps = (ev['competitions'] as List?) ?? const [];
+        if (comps.isEmpty) continue;
+        final c0 = comps.first as Map<String, dynamic>;
+        final type = ((ev['status'] as Map?)?['type'] as Map?) ?? const {};
+        final stName = '${type['name'] ?? ''}';
+        if (stName.contains('POSTPONED') || stName.contains('CANCELED') || stName.contains('ABANDONED')) continue;
+        String? home, away;
+        int? hg, ag;
+        for (final t in (c0['competitors'] as List? ?? const [])) {
+          final tm = t as Map<String, dynamic>;
+          final name = '${(tm['team'] as Map?)?['displayName'] ?? ''}'.trim();
+          final score = int.tryParse('${tm['score'] ?? ''}');
+          if (tm['homeAway'] == 'home') {
+            home = name;
+            hg = score;
+          } else if (tm['homeAway'] == 'away') {
+            away = name;
+            ag = score;
+          }
+        }
+        if (home == null || away == null || home.isEmpty || away.isEmpty) continue;
+        final ko = DateTime.parse('${ev['date']}').toUtc();
+        final state = '${type['state'] ?? ''}';
+        final finished = state == 'post' && type['completed'] == true;
+        out.add(MatchRecord(
+          competitionId: comp.id,
+          competitionName: comp.name,
+          sourceMatchId: 'espn-${ev['id']}',
+          kickoffUtc: ko,
+          season: season,
+          home: home,
+          away: away,
+          homeCountry: comp.country,
+          awayCountry: comp.country,
+          homeGoals: finished ? hg : null,
+          awayGoals: finished ? ag : null,
+          stage: comp.shortName,
+          status: finished ? 'FINISHED' : (state == 'in' ? 'LIVE' : 'UPCOMING'),
+        ));
+      } catch (_) {
+        // one malformed event must not hide the rest of the day
+      }
+    }
+    return out;
+  }
+}

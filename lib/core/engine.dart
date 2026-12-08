@@ -9,6 +9,7 @@ import 'competitions.dart';
 import 'data_sources.dart';
 import 'models.dart';
 import 'predictor.dart';
+import 'team_names.dart';
 
 class EngineRequest {
   final String cacheDir;
@@ -35,6 +36,17 @@ String normaliseTeam(String s) {
   return t;
 }
 
+const Map<String, String> _uefaCountry = {
+  'FD-E0': 'ENG', 'FD-SP1': 'ESP', 'FD-I1': 'ITA', 'FD-D1': 'GER', 'FD-F1': 'FRA',
+  'FD-P1': 'POR', 'FD-N1': 'NED', 'FD-B1': 'BEL', 'FD-SC0': 'SCO', 'FD-G1': 'GRE',
+};
+
+MatchRecord _renamed(MatchRecord e, String home, String away) => MatchRecord(
+      competitionId: e.competitionId, competitionName: e.competitionName, sourceMatchId: e.sourceMatchId,
+      kickoffUtc: e.kickoffUtc, season: e.season, home: home, away: away, homeCountry: e.homeCountry,
+      awayCountry: e.awayCountry, homeGoals: e.homeGoals, awayGoals: e.awayGoals, stage: e.stage, status: e.status,
+    );
+
 /// Runs entirely in a background isolate (pure Dart + dart:io + http).
 Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const EngineConfig()}) async {
   final log = <String>[];
@@ -58,41 +70,73 @@ Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const Engi
   final resultsForEval = <String, MatchRecord>{};
 
   // ------------------------------------------------------------------ domestic
+  final espn = EspnSource(dl, force: req.forceRefresh);
+  final histByComp = <String, List<MatchRecord>>{};
+  // UTC calendar dates touched by the window (a local day can span two UTC dates)
+  final windowDates = <DateTime>[];
+  for (var d = DateTime.utc(req.fromUtc.year, req.fromUtc.month, req.fromUtc.day); d.isBefore(req.toUtc); d = d.add(const Duration(days: 1))) {
+    windowDates.add(d);
+  }
   if (domesticCompetitions.any((c) => enabled.contains(c.id))) {
+    var fx = <MatchRecord>[];
     try {
-      final (fx, rej) = await dom.fixtures(now, enabled);
+      final (f, rej) = await dom.fixtures(now, enabled);
+      fx = f;
       rejected = rej;
       log.add('fixtures file: kept ${fx.length} top-division fixtures, rejected $rej from other divisions');
-      final window = fx.where(inWindow).toList();
-      for (final comp in domesticCompetitions.where((c) => enabled.contains(c.id))) {
-        final compFx = window.where((m) => m.competitionId == comp.id).toList();
+    } catch (e) {
+      log.add('football-data fixtures unavailable: $e');
+    }
+    for (final comp in domesticCompetitions.where((c) => enabled.contains(c.id))) {
+      try {
         final hist = await dom.results(comp, now);
+        histByComp[comp.id] = hist;
         for (final m in hist) {
           resultsForEval[m.key] = m;
         }
-        if (compFx.isEmpty) continue;
-        try {
-          // fit with data strictly before the earliest kick-off in the window
-          final lm = LeagueModel().fit(hist, compFx.map((m) => m.kickoffUtc).reduce((a, b) => a.isBefore(b) ? a : b), seasonCode(now), cfg);
-          // early season: the fixture list of THIS division is also proof of membership
-          if (lm.currentTeams.length < comp.expectedTeams) {
-            lm.currentTeams.addAll(fx.where((m) => m.competitionId == comp.id).expand((m) => [m.homeId, m.awayId]));
+        final compAll = fx.where((m) => m.competitionId == comp.id).toList();
+        final compFx = compAll.where(inWindow).toList();
+        // ESPN calendar: fills the days football-data has not published yet
+        final matcher = TeamMatcher({for (final m in [...hist, ...compAll]) ...[m.home, m.away]});
+        final have = {for (final m in compFx) '${m.home}|${m.away}'};
+        final espnTeams = <String>{};
+        var added = 0;
+        for (final d in windowDates) {
+          try {
+            for (final e in await espn.fixtures(comp, d, seasonCode(now))) {
+              if (!inWindow(e)) continue;
+              final h = matcher.resolve(e.home) ?? e.home, a = matcher.resolve(e.away) ?? e.away;
+              espnTeams.addAll([h, a]);
+              if (!have.add('$h|$a')) continue; // football-data already has it (with odds)
+              compFx.add(_renamed(e, h, a));
+              added++;
+            }
+          } catch (e) {
+            log.add('${comp.name}: ESPN calendar unavailable for ${d.toIso8601String().substring(0, 10)} – $e');
           }
-          if (lm.currentTeams.length > comp.expectedTeams) {
-            log.add('warning: ${comp.name} shows ${lm.currentTeams.length} clubs (expected ${comp.expectedTeams})');
-          }
-          models[comp.id] = lm;
-          candidates.addAll(compFx);
-        } catch (e) {
-          log.add('${comp.name}: model not fitted – $e');
         }
+        if (added > 0) log.add('${comp.name}: $added fixtures from the ESPN calendar');
+        if (compFx.isEmpty) continue;
+        // fit with data strictly before the earliest kick-off in the window
+        final lm = LeagueModel().fit(hist, compFx.map((m) => m.kickoffUtc).reduce((a, b) => a.isBefore(b) ? a : b), seasonCode(now), cfg);
+        // this division's own fixture lists are also proof of membership (promoted clubs)
+        if (lm.currentTeams.length < comp.expectedTeams) {
+          lm.currentTeams.addAll(compAll.expand((m) => [m.homeId, m.awayId]));
+        }
+        lm.currentTeams.addAll(espnTeams);
+        if (lm.currentTeams.length > comp.expectedTeams + 2) {
+          log.add('warning: ${comp.name} shows ${lm.currentTeams.length} clubs (expected ${comp.expectedTeams})');
+        }
+        models[comp.id] = lm;
+        candidates.addAll(compFx);
+      } catch (e) {
+        log.add('${comp.name}: model not fitted – $e');
       }
-    } catch (e) {
-      log.add('domestic data unavailable: $e');
     }
   }
 
   // ------------------------------------------------------------------ UEFA
+  final uefaForm = <String, (TeamMatcher, Map<String, DomesticCountForm>)>{};
   final uefaEnabled = uefaCompetitions.where((c) => enabled.contains(c.id)).toList();
   if (uefaEnabled.isNotEmpty) {
     try {
@@ -117,6 +161,19 @@ Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const Engi
           models[c.id] = um;
         }
         candidates.addAll(window);
+        // corners/cards: the UEFA feed has none, so use each club's domestic form
+        final countries = {for (final m in window) ...[m.homeCountry, m.awayCountry]};
+        for (final comp in domesticCompetitions) {
+          final code = _uefaCountry[comp.id];
+          if (!countries.contains(code)) continue;
+          try {
+            final hist = histByComp[comp.id] ?? await dom.results(comp, now);
+            final form = domesticCountForm(hist.where((m) => m.kickoffUtc.isBefore(first)).toList());
+            if (form.isNotEmpty) uefaForm[code!] = (TeamMatcher(form.keys), form);
+          } catch (e) {
+            log.add('${comp.name}: no domestic corner/card form for UEFA estimates – $e');
+          }
+        }
       }
     } catch (e) {
       log.add('UEFA data unavailable: $e');
@@ -149,7 +206,19 @@ Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const Engi
   for (final m in unique) {
     final cm = models[m.competitionId];
     if (cm == null) continue;
-    preds.add(predictMatch(cm, m, cfg, isUefa: competitionById(m.competitionId)!.isUefa));
+    final isUefa = competitionById(m.competitionId)!.isUefa;
+    CountEstimate? est;
+    if (isUefa) {
+      DomesticCountForm? formOf(String name, String country) {
+        final f = uefaForm[country];
+        if (f == null) return null;
+        final t = f.$1.resolve(name);
+        return t == null ? null : f.$2[t];
+      }
+
+      est = estimateCountsFromDomestic(m.home, m.away, formOf(m.home, m.homeCountry), formOf(m.away, m.awayCountry));
+    }
+    preds.add(predictMatch(cm, m, cfg, isUefa: isUefa, countEstimate: est));
   }
 
   // ------------------------------------------------------------------ history

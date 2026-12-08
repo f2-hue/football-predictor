@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/competitions.dart';
 import '../core/markets.dart' show lineKey;
 import '../core/models.dart';
 import '../core/predictor.dart';
@@ -27,6 +28,7 @@ class MatchDetailView extends StatelessWidget {
     final p = prediction, P = p.p, h = p.home, a = p.away;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final countsEstimated = competitionById(p.competitionId)?.isUefa ?? false;
     final l = p.kickoffUtc.toLocal();
 
     String ahText(double line) {
@@ -172,9 +174,15 @@ class MatchDetailView extends StatelessWidget {
               icon: Icons.flag_outlined,
               child: p.corners == null
                   ? const Text('Not available – no corner data for this competition (never estimated from goals).')
-                  : KvTable([
-                      ('Expected', '${p.corners!['exp_total']!.toStringAsFixed(1)} (${p.corners!['exp_home']!.toStringAsFixed(1)} – ${p.corners!['exp_away']!.toStringAsFixed(1)})'),
-                      for (final l in [7.5, 8.5, 9.5, 10.5, 11.5]) ('Over $l', pct(p.corners!['Corners O$l'])),
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      KvTable([
+                        ('Expected', '${p.corners!['exp_total']!.toStringAsFixed(1)} (${p.corners!['exp_home']!.toStringAsFixed(1)} – ${p.corners!['exp_away']!.toStringAsFixed(1)})'),
+                        for (final l in [7.5, 8.5, 9.5, 10.5, 11.5]) ('Over $l', pct(p.corners!['Corners O$l'])),
+                        ('${p.home} over 4.5', pct(p.corners!['H Corners O4.5'])),
+                        ('${p.away} over 4.5', pct(p.corners!['A Corners O4.5'])),
+                      ]),
+                      if (countsEstimated)
+                        Text('Estimated from both clubs\' domestic league form – rough guide, never used as a pick.', style: tt.bodySmall),
                     ]),
             ),
             SectionCard(
@@ -187,7 +195,9 @@ class MatchDetailView extends StatelessWidget {
                         ('Expected', p.cards!['exp_total']!.toStringAsFixed(1)),
                         for (final l in [2.5, 3.5, 4.5, 5.5]) ('Over $l', pct(p.cards!['Cards O$l'])),
                       ]),
-                      if (!p.cardsRefereeKnown)
+                      if (countsEstimated)
+                        Text('Estimated from both clubs\' domestic league form – rough guide, never used as a pick.', style: tt.bodySmall)
+                      else if (!p.cardsRefereeKnown)
                         Text('No referee history – card picks capped at Moderate.', style: tt.bodySmall),
                       Text('Counts yellow cards; check how your bookmaker settles reds.', style: tt.bodySmall),
                     ]),

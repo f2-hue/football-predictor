@@ -281,7 +281,71 @@ const _families = {
   'Result / double chance': ['1', 'X', '2', '1X', 'X2', '12'],
 };
 
-Prediction predictMatch(CompetitionModel cm, MatchRecord fx, EngineConfig cfg, {required bool isUefa}) {
+/// Expected corners / yellow cards for a match whose competition feed has no such data
+/// (UEFA). Built from both clubs' domestic form; see [estimateCountsFromDomestic].
+class CountEstimate {
+  final double cornersHome, cornersAway, cardsHome, cardsAway;
+  final String note;
+  const CountEstimate(this.cornersHome, this.cornersAway, this.cardsHome, this.cardsAway, this.note);
+}
+
+/// Per-club domestic averages (per game, shrunk to the league mean) used for UEFA estimates.
+class DomesticCountForm {
+  final double cornersFor, cornersAgainst, cards; // per game
+  final double leagueCorners, leagueCards; // league mean per team per game
+  final int games;
+  const DomesticCountForm(this.cornersFor, this.cornersAgainst, this.cards, this.leagueCorners, this.leagueCards, this.games);
+}
+
+/// Club form from one league's results (most recent [lastN] games per club).
+Map<String, DomesticCountForm> domesticCountForm(List<MatchRecord> results, {int lastN = 20, double k = 5}) {
+  final rows = results.where((m) => m.played && m.homeCorners != null && m.awayCorners != null && m.homeYellow != null && m.awayYellow != null).toList()
+    ..sort((a, b) => b.kickoffUtc.compareTo(a.kickoffUtc));
+  if (rows.length < 30) return {};
+  var lc = 0.0, ly = 0.0;
+  for (final m in rows) {
+    lc += m.homeCorners! + m.awayCorners!;
+    ly += m.homeYellow! + m.awayYellow!;
+  }
+  lc /= 2 * rows.length;
+  ly /= 2 * rows.length;
+  final acc = <String, List<double>>{}; // cf, ca, y, n
+  for (final m in rows) {
+    for (final home in [true, false]) {
+      final t = home ? m.homeId : m.awayId;
+      final a = acc.putIfAbsent(t, () => [0, 0, 0, 0]);
+      if (a[3] >= lastN) continue;
+      a[0] += home ? m.homeCorners! : m.awayCorners!;
+      a[1] += home ? m.awayCorners! : m.homeCorners!;
+      a[2] += home ? m.homeYellow! : m.awayYellow!;
+      a[3] += 1;
+    }
+  }
+  return acc.map((t, a) => MapEntry(
+      t,
+      DomesticCountForm((a[0] + k * lc) / (a[3] + k), (a[1] + k * lc) / (a[3] + k), (a[2] + k * ly) / (a[3] + k), lc, ly,
+          a[3].toInt())));
+}
+
+/// UEFA club-competition averages per team per game (home, away) – typical of recent
+/// Champions/Europa League seasons: ~10 corners and ~4 yellow cards per match.
+const uefaBaseCorners = (5.4, 4.5), uefaBaseCards = (1.8, 2.1);
+
+/// Combines each club's domestic tendencies (relative to its own league) with UEFA
+/// baselines. Ratios are damped because domestic opposition differs from European.
+CountEstimate estimateCountsFromDomestic(String home, String away, DomesticCountForm? h, DomesticCountForm? a) {
+  double damp(double r) => (1 + 0.6 * (r - 1)).clamp(0.6, 1.6);
+  final hAtt = h == null ? 1.0 : damp(h.cornersFor / h.leagueCorners), hDef = h == null ? 1.0 : damp(h.cornersAgainst / h.leagueCorners);
+  final aAtt = a == null ? 1.0 : damp(a.cornersFor / a.leagueCorners), aDef = a == null ? 1.0 : damp(a.cornersAgainst / a.leagueCorners);
+  final hCard = h == null ? 1.0 : damp(h.cards / h.leagueCards), aCard = a == null ? 1.0 : damp(a.cards / a.leagueCards);
+  final missing = [if (h == null) home, if (a == null) away];
+  final note = missing.isEmpty
+      ? 'corners & cards estimated from both clubs\' domestic league form (UEFA feed has no such data) – rough guide only'
+      : 'corners & cards estimated from domestic form; no domestic data for ${missing.join(' and ')} (league not covered) – UEFA average used, rough guide only';
+  return CountEstimate(uefaBaseCorners.$1 * hAtt * aDef, uefaBaseCorners.$2 * aAtt * hDef, uefaBaseCards.$1 * hCard, uefaBaseCards.$2 * aCard, note);
+}
+
+Prediction predictMatch(CompetitionModel cm, MatchRecord fx, EngineConfig cfg, {required bool isUefa, CountEstimate? countEstimate}) {
   final notes = <String>[], flags = <String>[];
   final h = fx.homeId, a = fx.awayId;
   // ---- membership validation (strict) -----------------------------------------------
@@ -332,6 +396,16 @@ Prediction predictMatch(CompetitionModel cm, MatchRecord fx, EngineConfig cfg, {
     refKnown = rf != null && rf.$2 >= 5;
     cards = countMarkets('Cards', yh * f, ya * f, cfg.cardVar, [2.5, 3.5, 4.5, 5.5, 6.5], [0.5, 1.5, 2.5], shrink: cfg.cardShrink);
   }
+  // estimated (not fitted) corners/cards: shown for information, never used as a pick
+  var countsEstimated = false;
+  if (corners == null && cards == null && countEstimate != null) {
+    final e = countEstimate;
+    corners = countMarkets('Corners', e.cornersHome, e.cornersAway, cfg.cornerVar, [7.5, 8.5, 9.5, 10.5, 11.5, 12.5], [3.5, 4.5, 5.5, 6.5],
+        shrink: cfg.cornerShrink * 0.75);
+    cards = countMarkets('Cards', e.cardsHome, e.cardsAway, cfg.cardVar, [2.5, 3.5, 4.5, 5.5, 6.5], [0.5, 1.5, 2.5], shrink: cfg.cardShrink * 0.75);
+    countsEstimated = true;
+    notes.add(e.note);
+  }
 
   final gapRes = mk.containsKey('1') ? math.max((modelOnly['1']! - mk['1']!).abs(), (modelOnly['2']! - mk['2']!).abs()) : null;
   final gapGoals = mk.containsKey('O2.5') ? (modelOnly['O2.5']! - mk['O2.5']!).abs() : null;
@@ -373,8 +447,10 @@ Prediction predictMatch(CompetitionModel cm, MatchRecord fx, EngineConfig cfg, {
     raw.add((fam, c.first.$1, cap == null ? c.first.$2 : math.min(c.first.$2, cap)));
   }
 
-  countFamily('Corners', corners, 'Corners', [7.5, 8.5, 9.5, 10.5]);
-  countFamily('Cards', cards, 'Cards', [2.5, 3.5, 4.5, 5.5], cap: refKnown ? null : 0.74);
+  if (!countsEstimated) {
+    countFamily('Corners', corners, 'Corners', [7.5, 8.5, 9.5, 10.5]);
+    countFamily('Cards', cards, 'Cards', [2.5, 3.5, 4.5, 5.5], cap: refKnown ? null : 0.74);
+  }
 
   final picks = <Pick>[];
   for (final (fam, k, pr) in raw) {
