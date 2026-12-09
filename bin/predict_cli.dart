@@ -26,7 +26,8 @@ Future<void> main(List<String> args) async {
         '1X2 ${(p.p['1']! * 100).round()}/${(p.p['X']! * 100).round()}/${(p.p['2']! * 100).round()} '
         'O2.5 ${(p.p['O2.5']! * 100).round()} ${p.verdict.padRight(6)} '
         '${b == null ? '-' : '${marketLabel(b.key, p.home, p.away)} ${(b.adj * 100).round()}%'} dq=${p.dataQuality}'
-        '${p.flags.isEmpty ? '' : ' FLAGS: ${p.flags.join('; ')}'}');
+        '${p.flags.isEmpty ? '' : ' FLAGS: ${p.flags.join('; ')}'}'
+        '${p.finished ? ' RESULT ${p.finalHome}-${p.finalAway} pick ${p.pickWon == 1 ? 'WON' : p.pickWon == 0 ? 'LOST' : 'void'}${p.savedBeforeKickoff ? '' : ' (rebuilt)'}' : ''}');
   }
   final dump = Platform.environment['FP_DUMP'];
   if (dump != null) File(dump).writeAsStringSync(jsonEncode(res.predictions.map((p) => p.toJson()).toList()));

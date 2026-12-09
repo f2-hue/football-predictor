@@ -47,6 +47,16 @@ MatchRecord _renamed(MatchRecord e, String home, String away) => MatchRecord(
       awayCountry: e.awayCountry, homeGoals: e.homeGoals, awayGoals: e.awayGoals, stage: e.stage, status: e.status,
     );
 
+void _attachResult(Prediction p, MatchRecord? r) {
+  if (r == null || !r.played) return;
+  p.finalHome = r.homeGoals;
+  p.finalAway = r.awayGoals;
+  final b = p.best;
+  p.pickWon = b == null
+      ? null
+      : settle(b.key, r.homeGoals!, r.awayGoals!, hc: r.homeCorners, ac: r.awayCorners, hy: r.homeYellow, ay: r.awayYellow);
+}
+
 /// Runs entirely in a background isolate (pure Dart + dart:io + http).
 Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const EngineConfig()}) async {
   final log = <String>[];
@@ -152,7 +162,8 @@ Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const Engi
       for (final m in all) {
         if (m.played) resultsForEval[m.key] = m;
       }
-      final window = all.where((m) => inWindow(m) && !m.played && enabled.contains(m.competitionId)).toList();
+      // past days keep their played matches (shown with the result)
+      final window = all.where((m) => inWindow(m) && enabled.contains(m.competitionId)).toList();
       log.add('UEFA: ${all.length} validated matches loaded, ${window.length} in the selected window');
       if (window.isNotEmpty) {
         final first = window.map((m) => m.kickoffUtc).reduce((a, b) => a.isBefore(b) ? a : b);
@@ -202,8 +213,20 @@ Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const Engi
     unique.add(m);
   }
 
+  final store = HistoryStore(File('${req.cacheDir}/history.json'));
+  await store.load();
   final preds = <Prediction>[];
+  final retro = <String>{}; // rebuilt after kick-off: shown, but kept out of the track record
   for (final m in unique) {
+    final started = !m.kickoffUtc.isAfter(now);
+    final saved = store.items[m.key];
+    if (started && saved != null) {
+      // the prediction that was actually made before the match – never recomputed
+      final sp = Prediction.fromJson(Map<String, dynamic>.from(saved['prediction']));
+      _attachResult(sp, resultsForEval[m.key] ?? m);
+      preds.add(sp);
+      continue;
+    }
     final cm = models[m.competitionId];
     if (cm == null) continue;
     final isUefa = competitionById(m.competitionId)!.isUefa;
@@ -218,13 +241,17 @@ Future<EngineResult> runEngine(EngineRequest req, {EngineConfig cfg = const Engi
 
       est = estimateCountsFromDomestic(m.home, m.away, formOf(m.home, m.homeCountry), formOf(m.away, m.awayCountry));
     }
-    preds.add(predictMatch(cm, m, cfg, isUefa: isUefa, countEstimate: est));
+    final pr = predictMatch(cm, m, cfg, isUefa: isUefa, countEstimate: est);
+    if (started) {
+      pr.savedBeforeKickoff = false;
+      retro.add(pr.key);
+      _attachResult(pr, resultsForEval[m.key] ?? m);
+    }
+    preds.add(pr);
   }
 
   // ------------------------------------------------------------------ history
-  final store = HistoryStore(File('${req.cacheDir}/history.json'));
-  await store.load();
-  store.addAll(preds);
+  store.addAll(preds.where((p) => !retro.contains(p.key) && p.kickoffUtc.isAfter(now)).toList());
   final settled = store.settleAll(resultsForEval);
   if (settled > 0) log.add('settled $settled earlier predictions with final scores');
   await store.save();

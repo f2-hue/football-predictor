@@ -77,6 +77,7 @@ class MatchDetailView extends StatelessWidget {
               const SizedBox(height: 4),
               Text('${dayLabel(l)} · ${localTime(p.kickoffUtc)} (your time)${p.referee.isNotEmpty ? ' · Referee ${p.referee}' : ''}',
                   style: tt.bodyMedium?.copyWith(color: cs.onPrimaryContainer)),
+              if (p.finished) ...[const SizedBox(height: 8), ResultLine(p)],
               const SizedBox(height: 12),
               ResultBar(P['1']!, P['X']!, P['2']!),
               const SizedBox(height: 10),

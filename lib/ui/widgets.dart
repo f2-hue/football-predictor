@@ -143,3 +143,36 @@ class SectionCard extends StatelessWidget {
 extension PredictionX on Prediction {
   Competition? get competition => competitionById(competitionId);
 }
+
+/// Final score of a past match and how the main pick did.
+class ResultLine extends StatelessWidget {
+  final Prediction p;
+  const ResultLine(this.p, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final won = p.pickWon;
+    final (txt, col, icon) = p.best == null
+        ? ('no pick', cs.outline, Icons.remove_circle_outline)
+        : won == 1
+            ? ('pick won', Colors.green.shade700, Icons.check_circle)
+            : won == 0
+                ? ('pick lost', cs.error, Icons.cancel)
+                : ('pick not settled', cs.outline, Icons.help_outline);
+    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(6)),
+        child: Text('FT ${p.finalHome}–${p.finalAway}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      ),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 16, color: col),
+        const SizedBox(width: 4),
+        Text(txt, style: TextStyle(color: col, fontWeight: FontWeight.w600, fontSize: 13)),
+      ]),
+      if (!p.savedBeforeKickoff)
+        Text('rebuilt after the match from pre-match data', style: Theme.of(context).textTheme.bodySmall),
+    ]);
+  }
+}

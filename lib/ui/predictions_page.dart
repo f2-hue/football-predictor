@@ -190,7 +190,7 @@ class _PredictionsPageState extends State<PredictionsPage> {
         icon: Icons.event_busy,
         title: 'No matches',
         text: st.predictions.isEmpty
-            ? 'No fixtures from the selected competitions on ${dayLabel(st.selectedDay)}.\n'
+            ? 'No matches from the selected competitions on ${dayLabel(st.selectedDay)}.\n'
                   'Pick another date above.'
             : 'No matches pass the current filters.',
       );
@@ -367,6 +367,7 @@ class _MatchCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text('${p.home}  v  ${p.away}', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            if (p.finished) ...[const SizedBox(height: 6), ResultLine(p)],
               const SizedBox(height: 8),
               ResultBar(p.p['1']!, p.p['X']!, p.p['2']!),
               const SizedBox(height: 8),

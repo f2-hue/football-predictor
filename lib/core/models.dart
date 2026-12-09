@@ -117,6 +117,10 @@ class Prediction {
   final List<String> notes;
   final List<MapEntry<String, double>> topScores;
   final bool validated; // competition membership validated
+  // past matches: final 90-minute score, whether the main pick won, and whether the
+  // prediction was saved before kick-off (false = rebuilt afterwards from pre-match data)
+  int? finalHome, finalAway, pickWon;
+  bool savedBeforeKickoff;
 
   Prediction({
     required this.competitionId,
@@ -148,7 +152,13 @@ class Prediction {
     required this.notes,
     required this.topScores,
     required this.validated,
+    this.finalHome,
+    this.finalAway,
+    this.pickWon,
+    this.savedBeforeKickoff = true,
   });
+
+  bool get finished => finalHome != null && finalAway != null;
 
   String get dateKey => kickoffUtc.toIso8601String().substring(0, 10);
   String get key => '$competitionId|$dateKey|$homeId|$awayId';
@@ -184,6 +194,10 @@ class Prediction {
         'notes': notes,
         'topScores': topScores.map((e) => [e.key, e.value]).toList(),
         'validated': validated,
+        if (finished) 'fh': finalHome,
+        if (finished) 'fa': finalAway,
+        if (pickWon != null) 'pw': pickWon,
+        if (!savedBeforeKickoff) 'sb': false,
       };
 
   static Map<String, double> _dmap(dynamic m) =>
@@ -219,5 +233,9 @@ class Prediction {
         notes: List<String>.from(j['notes']),
         topScores: (j['topScores'] as List).map((e) => MapEntry(e[0] as String, (e[1] as num).toDouble())).toList(),
         validated: j['validated'] ?? true,
+        finalHome: j['fh'],
+        finalAway: j['fa'],
+        pickWon: j['pw'],
+        savedBeforeKickoff: j['sb'] ?? true,
       );
 }
