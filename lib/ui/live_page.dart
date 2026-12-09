@@ -408,7 +408,9 @@ class _LiveMatchPageState extends State<LiveMatchPage> {
   Widget build(BuildContext context) {
     final m = _d?.match ?? widget.match;
     return DefaultTabController(
-      length: 2,
+      length: 6,
+      // before kick-off there are no stats yet: open on recent form
+      initialIndex: widget.match.state == LiveState.upcoming ? 4 : 0,
       child: Scaffold(
         appBar: AppBar(
           title: Text(m.competition.name, overflow: TextOverflow.ellipsis),
@@ -419,9 +421,15 @@ class _LiveMatchPageState extends State<LiveMatchPage> {
             _Header(m: m, venue: _d?.venue ?? ''),
             _PredictionStrip(m: m),
             const TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               tabs: [
                 Tab(text: 'Statistics'),
                 Tab(text: 'Events'),
+                Tab(text: 'Line-ups'),
+                Tab(text: 'Table'),
+                Tab(text: 'Form'),
+                Tab(text: 'H2H'),
               ],
             ),
             Expanded(
@@ -431,6 +439,10 @@ class _LiveMatchPageState extends State<LiveMatchPage> {
                       children: [
                         _StatsView(d: _d!),
                         _EventsView(d: _d!),
+                        _LineupsView(d: _d!),
+                        _TableView(d: _d!),
+                        _FormView(d: _d!),
+                        _H2HView(d: _d!),
                       ],
                     ),
             ),
@@ -730,6 +742,390 @@ class _EventsView extends StatelessWidget {
           subtitle: side.isEmpty ? null : Text(side, style: tt.bodySmall),
         );
       },
+    );
+  }
+}
+
+// ===================================================================== line-ups
+class _LineupsView extends StatelessWidget {
+  const _LineupsView({required this.d});
+  final LiveDetail d;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = d.homeLineup, a = d.awayLineup;
+    if (h == null && a == null) {
+      return const _Empty(icon: Icons.groups, title: 'Line-ups not announced yet', text: 'Teams usually publish their line-ups about an hour before kick-off.');
+    }
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    Widget column(LiveTeam t, Lineup? l, Color c, bool right) {
+      final align = right ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+      Widget player(LineupPlayer p) {
+        final marks = [
+          if (p.subbedOut) Icon(Icons.arrow_downward, size: 14, color: cs.error),
+          if (p.subbedIn) Icon(Icons.arrow_upward, size: 14, color: Colors.green.shade700),
+        ];
+        final number = SizedBox(
+          width: 26,
+          child: Text(
+            p.jersey,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: c, fontWeight: FontWeight.w800),
+          ),
+        );
+        final name = Flexible(
+          child: Text(
+            p.name,
+            overflow: TextOverflow.ellipsis,
+            textAlign: right ? TextAlign.right : TextAlign.left,
+            style: TextStyle(fontWeight: p.starter ? FontWeight.w600 : FontWeight.w400),
+          ),
+        );
+        final pos = Text(' ${p.position} ', style: tt.bodySmall);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            mainAxisAlignment: right ? MainAxisAlignment.end : MainAxisAlignment.start,
+            children: right ? [...marks, pos, name, number] : [number, name, pos, ...marks],
+          ),
+        );
+      }
+
+      return Expanded(
+        child: Column(
+          crossAxisAlignment: align,
+          children: [
+            Text(
+              t.shortName,
+              style: tt.titleSmall?.copyWith(color: c, fontWeight: FontWeight.w800),
+            ),
+            if (l != null && l.formation.isNotEmpty) Text(l.formation, style: tt.bodySmall),
+            const SizedBox(height: 6),
+            if (l == null)
+              Text('not announced', style: tt.bodySmall)
+            else ...[
+              for (final p in l.starters) player(p),
+              const SizedBox(height: 10),
+              Text('Substitutes', style: tt.labelMedium),
+              const SizedBox(height: 2),
+              for (final p in l.bench) player(p),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 12, 10, 24),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [column(d.match.home, h, cs.primary, false), const SizedBox(width: 10), column(d.match.away, a, cs.tertiary, true)],
+        ),
+      ],
+    );
+  }
+}
+
+// ===================================================================== table
+class _TableView extends StatelessWidget {
+  const _TableView({required this.d});
+  final LiveDetail d;
+
+  @override
+  Widget build(BuildContext context) {
+    if (d.table.isEmpty) {
+      return const _Empty(icon: Icons.table_chart, title: 'No table', text: 'The live feed has no standings for this competition (e.g. knockout rounds).');
+    }
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    const w = 30.0;
+    Widget num(String s, {bool bold = false}) => SizedBox(
+      width: w,
+      child: Text(
+        s,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w400, fontSize: 13),
+      ),
+    );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
+      children: [
+        if (d.tableTitle.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+            child: Text(d.tableTitle, style: tt.titleSmall),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: DefaultTextStyle(
+            style: tt.labelSmall!.copyWith(color: cs.outline),
+            child: Row(
+              children: [
+                const SizedBox(width: 26, child: Text('#')),
+                const Expanded(child: Text('Team')),
+                for (final h in ['P', 'W', 'D', 'L', 'GD'])
+                  SizedBox(
+                    width: w,
+                    child: Text(h, textAlign: TextAlign.center),
+                  ),
+                const SizedBox(
+                  width: w,
+                  child: Text('Pts', textAlign: TextAlign.center),
+                ),
+              ],
+            ),
+          ),
+        ),
+        for (final r in d.table)
+          Container(
+            decoration: BoxDecoration(
+              color: (r.teamId == d.match.home.id || r.teamId == d.match.away.id) ? cs.primaryContainer : null,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 26,
+                  child: Text('${r.rank}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                _Logo(r.logo, size: 18),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(r.team, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                ),
+                num('${r.played}'),
+                num('${r.won}'),
+                num('${r.drawn}'),
+                num('${r.lost}'),
+                num(r.goalDiff),
+                num('${r.points}', bold: true),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+// ===================================================================== form
+Color _resultColor(String r, ColorScheme cs) => switch (r) {
+  'W' => Colors.green.shade600,
+  'L' => cs.error,
+  'D' => Colors.grey.shade600,
+  _ => cs.outline,
+};
+
+class _FormBadge extends StatelessWidget {
+  const _FormBadge(this.r);
+  final String r;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 24,
+    height: 24,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(color: _resultColor(r, Theme.of(context).colorScheme), borderRadius: BorderRadius.circular(5)),
+    child: Text(
+      r.isEmpty ? '?' : r,
+      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12),
+    ),
+  );
+}
+
+class _FormView extends StatelessWidget {
+  const _FormView({required this.d});
+  final LiveDetail d;
+
+  @override
+  Widget build(BuildContext context) {
+    if (d.homeForm.isEmpty && d.awayForm.isEmpty) {
+      return const _Empty(icon: Icons.history, title: 'No recent games', text: 'The live feed has no recent results for these teams.');
+    }
+    final tt = Theme.of(context).textTheme;
+    Widget team(LiveTeam t, List<FormGame> games) {
+      final pts = games.fold<int>(
+        0,
+        (s, g) =>
+            s +
+            (g.result == 'W'
+                ? 3
+                : g.result == 'D'
+                ? 1
+                : 0),
+      );
+      return Card(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _Logo(t.logo, size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(t.name, style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  ),
+                  for (final g in games) Padding(padding: const EdgeInsets.only(left: 3), child: _FormBadge(g.result)),
+                ],
+              ),
+              if (games.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('$pts of ${games.length * 3} points from the last ${games.length} games', style: tt.bodySmall),
+                ),
+              const Divider(height: 16),
+              for (final g in games.reversed)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      SizedBox(width: 52, child: Text(dayLabel(g.date.toLocal()).split(' ').skip(1).join(' '), style: tt.bodySmall)),
+                      Text(g.home ? 'vs ' : '@ ', style: tt.bodySmall),
+                      _Logo(g.opponentLogo, size: 16),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(g.opponent, overflow: TextOverflow.ellipsis),
+                            if (g.competition.isNotEmpty) Text(g.competition, overflow: TextOverflow.ellipsis, style: tt.bodySmall),
+                          ],
+                        ),
+                      ),
+                      Text(g.score, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(width: 8),
+                      _FormBadge(g.result),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 24),
+      children: [
+        team(d.match.home, d.homeForm),
+        team(d.match.away, d.awayForm),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text('Newest game at the top; badges read oldest → newest. Scores are shown home–away.', style: tt.bodySmall),
+        ),
+      ],
+    );
+  }
+}
+
+// ===================================================================== head to head
+class _H2HView extends StatelessWidget {
+  const _H2HView({required this.d});
+  final LiveDetail d;
+
+  @override
+  Widget build(BuildContext context) {
+    if (d.h2h.isEmpty) {
+      return const _Empty(icon: Icons.compare_arrows, title: 'No recent meetings', text: 'The live feed lists no recent games between these two teams.');
+    }
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final key = TeamMatcher([d.match.home.name, d.match.away.name]);
+    var hw = 0, dr = 0, aw = 0, goals = 0;
+    for (final g in d.h2h) {
+      if (g.homeScore == null || g.awayScore == null) continue;
+      goals += g.homeScore! + g.awayScore!;
+      if (g.homeScore == g.awayScore) {
+        dr++;
+        continue;
+      }
+      final winner = g.homeScore! > g.awayScore! ? g.home : g.away;
+      if ((key.resolve(winner) ?? winner) == d.match.home.name) {
+        hw++;
+      } else {
+        aw++;
+      }
+    }
+    final n = hw + dr + aw;
+    Widget box(String v, String l, Color c) => Expanded(
+      child: Column(
+        children: [
+          Text(
+            v,
+            style: tt.headlineSmall?.copyWith(fontWeight: FontWeight.w800, color: c),
+          ),
+          Text(l, textAlign: TextAlign.center, style: tt.bodySmall),
+        ],
+      ),
+    );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 24),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              children: [
+                Text('Last $n meetings', style: tt.titleSmall),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    box('$hw', '${d.match.home.shortName} wins', cs.primary),
+                    box('$dr', 'Draws', Colors.grey.shade600),
+                    box('$aw', '${d.match.away.shortName} wins', cs.tertiary),
+                  ],
+                ),
+                if (n > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text('${(goals / n).toStringAsFixed(1)} goals per game', style: tt.bodySmall),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        for (final g in d.h2h)
+          Card(
+            margin: const EdgeInsets.symmetric(vertical: 3),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Column(
+                children: [
+                  Text('${dayLabel(g.date.toLocal())} ${g.date.year}${g.competition.isEmpty ? '' : ' · ${g.competition}'}', style: tt.bodySmall),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          g.home,
+                          textAlign: TextAlign.right,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text('${g.homeScore ?? '-'} – ${g.awayScore ?? '-'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                      ),
+                      Expanded(
+                        child: Text(
+                          g.away,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -81,12 +81,67 @@ class LiveStat {
   const LiveStat(this.label, this.home, this.away, this.homeValue, this.awayValue);
 }
 
+class LineupPlayer {
+  final String jersey, name, position;
+  final bool starter, subbedIn, subbedOut;
+  const LineupPlayer(this.jersey, this.name, this.position, this.starter, this.subbedIn, this.subbedOut);
+}
+
+class Lineup {
+  final String formation;
+  final List<LineupPlayer> players;
+  const Lineup(this.formation, this.players);
+  List<LineupPlayer> get starters => players.where((p) => p.starter).toList();
+  List<LineupPlayer> get bench => players.where((p) => !p.starter).toList();
+}
+
+class FormGame {
+  final DateTime date;
+  final String opponent, opponentLogo, score, result, competition; // result W / D / L
+  final bool home;
+  const FormGame(this.date, this.opponent, this.opponentLogo, this.score, this.result, this.competition, this.home);
+}
+
+class H2HGame {
+  final DateTime date;
+  final String home, away, competition;
+  final int? homeScore, awayScore;
+  const H2HGame(this.date, this.home, this.away, this.homeScore, this.awayScore, this.competition);
+}
+
+class TableRow {
+  final int rank;
+  final String teamId, team, logo;
+  final int played, won, drawn, lost, points;
+  final String goalDiff;
+  const TableRow(this.rank, this.teamId, this.team, this.logo, this.played, this.won, this.drawn, this.lost, this.goalDiff, this.points);
+}
+
 class LiveDetail {
   final LiveMatch match;
   final List<LiveEvent> events;
   final List<LiveStat> stats;
   final String venue;
-  const LiveDetail(this.match, this.events, this.stats, this.venue);
+  final Lineup? homeLineup, awayLineup;
+  final List<FormGame> homeForm, awayForm;
+  final String h2hSummary;
+  final List<H2HGame> h2h;
+  final String tableTitle;
+  final List<TableRow> table;
+  const LiveDetail(
+    this.match,
+    this.events,
+    this.stats,
+    this.venue, {
+    this.homeLineup,
+    this.awayLineup,
+    this.homeForm = const [],
+    this.awayForm = const [],
+    this.h2hSummary = '',
+    this.h2h = const [],
+    this.tableTitle = '',
+    this.table = const [],
+  });
 }
 
 LiveState _state(Map<String, dynamic>? type) {
@@ -191,7 +246,11 @@ class LiveService {
             '${(d['clock'] as Map?)?['displayValue'] ?? ''}',
             _kind(d),
             '${(d['team'] as Map?)?['id'] ?? ''}',
-            ((d['athletesInvolved'] as List?) ?? const []).map((x) => '${(x as Map)['displayName'] ?? ''}').join(', '),
+            [
+              for (final x in ((d['athletesInvolved'] as List?) ?? const []).cast<Map>()) '${x['displayName'] ?? ''}',
+              // the summary header uses 'participants' instead
+              for (final x in ((d['participants'] as List?) ?? const []).cast<Map>()) '${(x['athlete'] as Map?)?['displayName'] ?? ''}',
+            ].where((n) => n.isNotEmpty).join(', '),
           ),
       ];
       return LiveMatch(
@@ -267,6 +326,127 @@ class LiveService {
       stats.add(LiveStat(label, hd, ad, hv, av));
     }
     final venue = '${(((j['gameInfo'] as Map?)?['venue'] as Map?)?['fullName']) ?? ''}';
-    return LiveDetail(match, events, stats, venue);
+
+    // ---- line-ups (published about an hour before kick-off)
+    Lineup? lineup(String side) {
+      final r = ((j['rosters'] as List?) ?? const []).cast<Map<String, dynamic>>().where((r) => r['homeAway'] == side).firstOrNull;
+      final roster = ((r?['roster'] as List?) ?? const []).cast<Map<String, dynamic>>();
+      if (r == null || roster.isEmpty) return null;
+      final players = [
+        for (final p in roster)
+          LineupPlayer(
+            '${p['jersey'] ?? ''}',
+            '${(p['athlete'] as Map?)?['displayName'] ?? '?'}',
+            '${(p['position'] as Map?)?['abbreviation'] ?? ''}',
+            p['starter'] == true,
+            p['subbedIn'] == true,
+            p['subbedOut'] == true,
+          ),
+      ];
+      final placed = roster.where((p) => p['starter'] == true).toList();
+      // starters in formation order (goalkeeper first)
+      final order = {for (final p in placed) '${(p['athlete'] as Map?)?['displayName']}': int.tryParse('${p['formationPlace'] ?? ''}') ?? 99};
+      players.sort((a, b) => a.starter != b.starter ? (a.starter ? -1 : 1) : (a.starter ? (order[a.name] ?? 99).compareTo(order[b.name] ?? 99) : 0));
+      return Lineup('${r['formation'] ?? ''}', players);
+    }
+
+    // ---- last five games of each team
+    List<FormGame> form(String teamId) {
+      final t = ((j['lastFiveGames'] as List?) ?? const []).cast<Map<String, dynamic>>().where((t) => '${(t['team'] as Map?)?['id']}' == teamId).firstOrNull;
+      return [
+        for (final e in ((t?['events'] as List?) ?? const []).cast<Map<String, dynamic>>())
+          FormGame(
+            DateTime.tryParse('${e['gameDate']}')?.toUtc() ?? DateTime(2000),
+            '${(e['opponent'] as Map?)?['displayName'] ?? '?'}',
+            '${e['opponentLogo'] ?? (e['opponent'] as Map?)?['logo'] ?? ''}',
+            // ESPN's 'score' is winner-first; build home–away from the separate fields
+            (e['homeTeamScore'] != null && e['awayTeamScore'] != null) ? '${e['homeTeamScore']}-${e['awayTeamScore']}' : '${e['score'] ?? ''}',
+            '${e['gameResult'] ?? ''}',
+            '${e['leagueAbbreviation'] ?? e['leagueName'] ?? ''}',
+            '${e['homeTeamId']}' == teamId,
+          ),
+      ];
+    }
+
+    // ---- head to head (last meetings)
+    var h2hSummary = '';
+    final h2h = <H2HGame>[];
+    for (final series in ((j['seasonseries'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+      if (h2hSummary.isEmpty) h2hSummary = '${series['summary'] ?? ''}';
+      for (final e in ((series['events'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+        final cs = ((e['competitors'] as List?) ?? const []).cast<Map<String, dynamic>>();
+        final h = cs.where((c) => c['homeAway'] == 'home').firstOrNull, a = cs.where((c) => c['homeAway'] == 'away').firstOrNull;
+        if (h == null || a == null || '${(e['statusType'] as Map?)?['state'] ?? e['status']}' != 'post') continue;
+        if (h2h.any((x) => x.date == DateTime.tryParse('${e['date']}'))) continue;
+        h2h.add(
+          H2HGame(
+            DateTime.tryParse('${e['date']}')?.toUtc() ?? DateTime(2000),
+            '${(h['team'] as Map?)?['displayName']}',
+            '${(a['team'] as Map?)?['displayName']}',
+            int.tryParse('${h['score']}'),
+            int.tryParse('${a['score']}'),
+            '${e['competitionName'] ?? ''}',
+          ),
+        );
+      }
+    }
+    h2h.sort((x, y) => y.date.compareTo(x.date));
+
+    // ---- standings table of this competition
+    final groups = ((((j['standings'] as Map?)?['groups']) as List?) ?? const []).cast<Map<String, dynamic>>();
+    var tableTitle = '';
+    final table = <TableRow>[];
+    // pick the group that contains one of the two teams (UEFA: league phase = one table)
+    String entryTeamId(dynamic e) => '${(e as Map)['team'] is Map ? (e['team'] as Map)['id'] : e['id']}';
+    final g =
+        groups
+            .where(
+              (g) => ((((g['standings'] as Map?)?['entries']) as List?) ?? const []).any(
+                (e) => entryTeamId(e) == match.home.id || entryTeamId(e) == match.away.id,
+              ),
+            )
+            .firstOrNull ??
+        groups.firstOrNull;
+    if (g != null) {
+      tableTitle = '${g['header'] ?? ''}';
+      final entries = ((((g['standings'] as Map?)?['entries']) as List?) ?? const []).cast<Map<String, dynamic>>();
+      for (var i = 0; i < entries.length; i++) {
+        final e = entries[i];
+        final st = {
+          for (final x in ((e['stats'] as List?) ?? const []).cast<Map<String, dynamic>>()) '${x['abbreviation'] ?? x['name']}': '${x['displayValue'] ?? ''}',
+        };
+        int n(String k) => int.tryParse(st[k] ?? '') ?? 0;
+        final team = e['team'];
+        table.add(
+          TableRow(
+            int.tryParse(st['R'] ?? '') ?? i + 1,
+            entryTeamId(e),
+            '${team is Map ? team['displayName'] : team}',
+            '${(e['logo'] is List && (e['logo'] as List).isNotEmpty) ? ((e['logo'] as List).first as Map)['href'] : (team is Map ? team['logo'] ?? '' : '')}',
+            n('GP'),
+            n('W'),
+            n('D'),
+            n('L'),
+            st['GD'] ?? '0',
+            n('P'),
+          ),
+        );
+      }
+      table.sort((a, b) => a.rank.compareTo(b.rank));
+    }
+    return LiveDetail(
+      match,
+      events,
+      stats,
+      venue,
+      homeLineup: lineup('home'),
+      awayLineup: lineup('away'),
+      homeForm: form(match.home.id),
+      awayForm: form(match.away.id),
+      h2hSummary: h2hSummary,
+      h2h: h2h,
+      tableTitle: tableTitle,
+      table: table,
+    );
   }
 }
