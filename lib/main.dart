@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'ui/app_state.dart';
+import 'ui/live_page.dart';
 import 'ui/other_pages.dart';
 import 'ui/predictions_page.dart';
 import 'ui/update_ui.dart';
@@ -55,9 +56,10 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  static const _pages = [PredictionsPage(), TrackRecordPage(), SettingsPage(), AboutPage()];
+  static const _pages = [PredictionsPage(), LivePage(), TrackRecordPage(), SettingsPage(), AboutPage()];
   static const _dest = [
     (Icons.sports_soccer_outlined, Icons.sports_soccer, 'Matches'),
+    (Icons.live_tv_outlined, Icons.live_tv, 'Live'),
     (Icons.query_stats_outlined, Icons.query_stats, 'Record'),
     (Icons.settings_outlined, Icons.settings, 'Settings'),
     (Icons.info_outline, Icons.info, 'About'),
@@ -69,24 +71,32 @@ class _HomeShellState extends State<HomeShell> {
     final body = IndexedStack(index: _index, children: _pages);
     if (wide) {
       return Scaffold(
-        body: Row(children: [
-          NavigationRail(
-            selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
-            labelType: NavigationRailLabelType.all,
-            leading: const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Icon(Icons.analytics, size: 32)),
-            destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(child: body),
-        ]),
+        body: Row(
+          children: [
+            NavigationRail(
+              selectedIndex: _index,
+              onDestinationSelected: (i) {
+                setState(() => _index = i);
+                currentTab.value = i;
+              },
+              labelType: NavigationRailLabelType.all,
+              leading: const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Icon(Icons.analytics, size: 32)),
+              destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: body),
+          ],
+        ),
       );
     }
     return Scaffold(
       body: body,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: (i) {
+          setState(() => _index = i);
+          currentTab.value = i;
+        },
         destinations: [for (final d in _dest) NavigationDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3)],
       ),
     );
