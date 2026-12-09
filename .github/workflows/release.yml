@@ -34,6 +34,10 @@ jobs:
           base=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version: *([0-9]+\.[0-9]+)\..*/\1/')
           echo "name=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "code=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          # the Linux build reads its version from pubspec (data/flutter_assets/version.json),
+          # not from --build-name, so stamp the release version into pubspec too
+          sed -i -E "s/^version: .*/version: ${base}.${GITHUB_RUN_NUMBER}+$((100 + GITHUB_RUN_NUMBER))/" pubspec.yaml
+          grep -E '^version:' pubspec.yaml
 
       - uses: actions/setup-java@v4
         with:
