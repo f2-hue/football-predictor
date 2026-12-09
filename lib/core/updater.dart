@@ -83,8 +83,8 @@ class Updater {
 
   /// Linux: download the bundle and swap it in place of the running installation.
   /// Returns the path of the new executable (caller restarts the app).
-  Future<String> installLinux(UpdateInfo u, void Function(double) progress) async {
-    final exe = File(Platform.resolvedExecutable);
+  Future<String> installLinux(UpdateInfo u, void Function(double) progress, {String? exePath}) async {
+    final exe = File(exePath ?? linuxExecutable());
     final appDir = exe.parent;
     final parent = appDir.parent;
     if (!await _writable(parent)) {
@@ -123,6 +123,18 @@ class Updater {
     } finally {
       await tmp.delete(recursive: true).catchError((_) => tmp);
     }
+  }
+
+  /// The installed program. If the files were replaced while the app was running,
+  /// Linux reports the old path with a " (deleted)" suffix – strip it, and fall back to
+  /// the standard install location.
+  static String linuxExecutable() {
+    var p = Platform.resolvedExecutable.replaceFirst(RegExp(r' \(deleted\)$'), '');
+    if (!File(p).existsSync()) {
+      final std = '${Platform.environment['HOME']}/.local/opt/football-predictor/football_predictor_app';
+      if (File(std).existsSync()) p = std;
+    }
+    return p;
   }
 
   Future<bool> _writable(Directory d) async {
